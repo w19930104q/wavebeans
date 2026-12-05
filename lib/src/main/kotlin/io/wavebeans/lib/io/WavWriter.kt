@@ -51,14 +51,14 @@ private fun serializeWav(element: Any, bitDepth: BitDepth, dataSizeInc: (Int) ->
         is Sample -> {
             val buf = ByteArray(bitDepth.bytesPerSample)
             dataSizeInc(bitDepth.bytesPerSample)
-            buf.encodeSampleLEBytes(0, element, bitDepth)
+            buf.encodeSampleLEBytes(0, element, bitDepth, unsigned8Bit = true)
             buf
         }
         is SampleVector -> {
             val buf = ByteArray(bitDepth.bytesPerSample * element.size)
             dataSizeInc(bitDepth.bytesPerSample * element.size)
             for (i in element.indices) {
-                buf.encodeSampleLEBytes(i * bitDepth.bytesPerSample, element[i], bitDepth)
+                buf.encodeSampleLEBytes(i * bitDepth.bytesPerSample, element[i], bitDepth, unsigned8Bit = true)
             }
             buf
         }

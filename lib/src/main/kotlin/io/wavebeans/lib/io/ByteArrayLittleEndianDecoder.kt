@@ -7,7 +7,10 @@ import io.wavebeans.lib.sampleOf
 import java.io.BufferedInputStream
 import java.io.InputStream
 
-class ByteArrayLittleEndianDecoder(val bitDepth: BitDepth) {
+class ByteArrayLittleEndianDecoder(
+    val bitDepth: BitDepth,
+    private val unsigned8Bit: Boolean = false,
+) {
 
     fun sequence(stream: InputStream): Sequence<Sample> {
         val inputStream = BufferedInputStream(stream)
@@ -16,18 +19,23 @@ class ByteArrayLittleEndianDecoder(val bitDepth: BitDepth) {
         return object : Iterator<Sample> {
             override fun hasNext(): Boolean {
                 if (readButNotReturned == buffer.size) return true
-                readButNotReturned = inputStream.read(buffer, 0, buffer.size)
-                if (readButNotReturned == buffer.size) return true
-                return false
+                var totalRead = 0
+                while (totalRead < buffer.size) {
+                    val read = inputStream.read(buffer, totalRead, buffer.size - totalRead)
+                    if (read == -1) {
+                        readButNotReturned = totalRead
+                        return false
+                    }
+                    totalRead += read
+                }
+                readButNotReturned = totalRead
+                return true
             }
 
             override fun next(): Sample {
-                if (readButNotReturned > 0) {
-                    readButNotReturned = 0
-                } else {
-                    inputStream.read(buffer, 0, buffer.size)
-                }
-                return buffer.decodeSampleLEBytes(0, bitDepth)
+                check(readButNotReturned == buffer.size) { "Truncated sample while reading WAV data" }
+                readButNotReturned = 0
+                return buffer.decodeSampleLEBytes(0, bitDepth, unsigned8Bit)
             }
 
         }.asSequence()
@@ -40,7 +48,7 @@ class ByteArrayLittleEndianDecoder(val bitDepth: BitDepth) {
             override fun hasNext(): Boolean = bufferPos + bitDepth.bytesPerSample <= buffer.size
 
             override fun next(): Sample {
-                val sample = buffer.decodeSampleLEBytes(bufferPos, bitDepth)
+                val sample = buffer.decodeSampleLEBytes(bufferPos, bitDepth, unsigned8Bit)
                 bufferPos += bitDepth.bytesPerSample
                 return sample
             }
@@ -49,10 +57,18 @@ class ByteArrayLittleEndianDecoder(val bitDepth: BitDepth) {
     }
 }
 
-fun ByteArray.decodeSampleLEBytes(at: Int, bitDepth: BitDepth): Sample {
+fun ByteArray.decodeSampleLEBytes(
+    at: Int,
+    bitDepth: BitDepth,
+    unsigned8Bit: Boolean = false,
+): Sample {
     require(at < this.size && at >= 0) { "Index at=$at is outside byte array boundaries (size=${this.size}" }
     return when (bitDepth) {
-        BitDepth.BIT_8 -> sampleOf(this[at].asUnsignedByte().toByte())
+        BitDepth.BIT_8 -> {
+            val value = this[at].toInt() and 0xFF
+            if (unsigned8Bit) sampleOf((value - 128).coerceAtLeast(-127).toDouble() / Byte.MAX_VALUE)
+            else sampleOf(value.toByte().asUnsignedByte().toByte())
+        }
         BitDepth.BIT_16 -> sampleOf(
                 ((this[at].toInt() and 0xFF) or
                         (this[at + 1].toInt() and 0xFF shl 8)

@@ -15,12 +15,22 @@ import io.wavebeans.lib.stream.window.window
 import io.wavebeans.tests.eachIndexed
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAccessor
 
 private const val sampleRate = 192000.0f
+private const val WAV_HEADER_SIZE = 44
 private val log = KotlinLogging.logger { }
+
+private fun BitDepth.precision(): Double = when (this) {
+    BIT_8 -> 1e-2
+    BIT_16 -> 1e-4
+    BIT_24 -> 1e-6
+    BIT_32 -> 1e-9
+    BIT_64 -> throw UnsupportedOperationException()
+}
 
 class WavFileSpec : DescribeSpec({
 
@@ -35,6 +45,95 @@ class WavFileSpec : DescribeSpec({
     }
     fun outputFiles() = directory.listFiles()?.mapNotNull { it }?.sortedBy { it.name } ?: emptyList()
 
+
+    describe("Partial WAV file boundaries") {
+        listOf(BIT_8, BIT_16, BIT_24, BIT_32).forEach { bitDepth ->
+            it("keeps $bitDepth headers, durations and physical file boundaries consistent") {
+                val chunkSizes = listOf(192, 384, 384)
+                val totalSamples = chunkSizes.sum()
+                val samples = (0 until totalSamples).map { sampleOf((it % 7 - 3) / 7.0) }
+                val chunkBoundaries = chunkSizes.runningFold(0) { accumulator, size -> accumulator + size }
+                val flushAt = chunkBoundaries.drop(1).dropLast(1)
+                val managed = samples.mapIndexed { index, sample ->
+                    sample.withOutputSignal(
+                        if (index in flushAt) FlushOutputSignal else NoopOutputSignal,
+                        index.toLong()
+                    )
+                }
+                val uri = "file://${directory.absolutePath}/boundary.wav"
+
+                evaluate(
+                    managed.input(),
+                    bitDepth,
+                    uri
+                ) { "-${it ?: 0L}" }
+
+                val files = outputFiles()
+                assertThat(files.map { it.name }).isEqualTo(
+                    chunkSizes.indices.map { "boundary-${chunkBoundaries[it]}.wav" }
+                )
+                assertThat(files).eachIndexed(chunkSizes.size) { fileAssert, index ->
+                    val expectedSamples = chunkSizes[index]
+                    val expectedDataSize = expectedSamples * bitDepth.bytesPerSample
+                    val physicalFile = files[index]
+                    val descriptor = physicalFile.inputStream().use { WavFileReader(it).read().first }
+                    val wavInput = wave("file://${physicalFile.absolutePath}", resampleFn = null)
+
+                    assertThat(physicalFile.length()).isEqualTo((WAV_HEADER_SIZE + expectedDataSize).toLong())
+                    fileAssert.prop("descriptor data size") { descriptor.dataSize }.isEqualTo(expectedDataSize)
+                    assertThat(descriptor.bitDepth).isEqualTo(bitDepth)
+                    assertThat(wavInput.samplesCount()).isEqualTo(expectedSamples.toLong())
+                    assertThat(wavInput.length(TimeUnit.MILLISECONDS)).isEqualTo(
+                        samplesCountToLength(expectedSamples.toLong(), sampleRate, TimeUnit.MILLISECONDS)
+                    )
+                    assertThat(wavInput.asSequence(sampleRate).toList())
+                        .eachIndexed(expectedSamples) { sampleAssert, sampleIndex ->
+                            val expectedIndex = chunkSizes.take(index).sum() + sampleIndex
+                            sampleAssert.isCloseTo(samples[expectedIndex], bitDepth.precision())
+                        }
+                }
+            }
+        }
+    }
+
+    describe("WAV reader") {
+        it("encodes standard unsigned 8-bit WAV data") {
+            val wavFile = File(directory, "unsigned-8bit-output.wav")
+            listOf(-127.0 / 127.0, -64.0 / 127.0, 0.0, 1.0).input().toMono8bitWav("file://${wavFile.absolutePath}")
+                .writer(sampleRate).use { it.writeAll() }
+
+            assertThat(wavFile.readBytes().drop(WAV_HEADER_SIZE)).isEqualTo(listOf(0, 64, 128, 255).map { it.toByte() })
+        }
+
+        it("decodes standard unsigned 8-bit WAV data") {
+            val wavFile = File(directory, "unsigned-8bit.wav")
+            wavFile.writeBytes(
+                WavHeader(BIT_8, sampleRate, 1, 4).header() +
+                    byteArrayOf(0, 64, 128, 255.toByte())
+            )
+
+            assertThat(wave("file://${wavFile.absolutePath}", resampleFn = null).asSequence(sampleRate).toList())
+                .isEqualTo(listOf(-1.0, -64.0 / 127.0, 0.0, 1.0))
+        }
+
+        it("does not decode bytes beyond the data size in the header") {
+            val dataSize = 2
+            val readerSampleRate = 10.0f
+            val wavFile = File(directory, "trailing-bytes.wav")
+            wavFile.writeBytes(
+                WavHeader(BIT_8, readerSampleRate, 1, dataSize).header() +
+                    byteArrayOf(128.toByte(), 255.toByte(), 0, 42, 99)
+            )
+
+            val wavInput = wave("file://${wavFile.absolutePath}", resampleFn = null)
+
+            assertThat(wavInput.samplesCount()).isEqualTo(2L)
+            assertThat(wavInput.length(TimeUnit.MILLISECONDS))
+                .isEqualTo(samplesCountToLength(2L, readerSampleRate, TimeUnit.MILLISECONDS))
+            assertThat(wavInput.asSequence(readerSampleRate).toList())
+                .isEqualTo(listOf(sampleOf(0.toByte()), sampleOf(127.toByte())))
+        }
+    }
 
     describe("Writing mono") {
         val sine = 440.sine().trim(2)

@@ -1,8 +1,14 @@
 package io.wavebeans.lib.io
 
 import io.wavebeans.lib.*
+import kotlin.math.round
 
-fun ByteArray.encodeSampleLEBytes(at: Int, element: Sample, bitDepth: BitDepth) {
+fun ByteArray.encodeSampleLEBytes(
+    at: Int,
+    element: Sample,
+    bitDepth: BitDepth,
+    unsigned8Bit: Boolean = false,
+) {
     require(this.size - at >= bitDepth.bytesPerSample) { "At least ${bitDepth.bytesPerSample} required but ${this.size - at} available" }
     if (bitDepth != BitDepth.BIT_8) {
         val bytesAsLong = when (bitDepth) {
@@ -19,10 +25,12 @@ fun ByteArray.encodeSampleLEBytes(at: Int, element: Sample, bitDepth: BitDepth) 
                     this[at + j] = (v.toInt() and 0xFF).toByte()
                 }
     } else {
-        // 8 bit is kept as unsigned. https://en.wikipedia.org/wiki/WAV#Description
-        // Follow this for explanation why it's done this way
-        // https://en.wikipedia.org/wiki/Two's_complement#Converting_from_two.27s-complement_representation
-        val asUByte = element.asByte().asUnsignedByte()
-        this[at] = asUByte.toByte()
+        // WAV keeps 8-bit PCM unsigned. https://en.wikipedia.org/wiki/WAV#Description
+        this[at] = if (unsigned8Bit) {
+            val signedValue = round(element * Byte.MAX_VALUE).toInt().coerceIn(-128, 127)
+            (signedValue + 128).toByte()
+        } else {
+            element.asByte()
+        }
     }
 }

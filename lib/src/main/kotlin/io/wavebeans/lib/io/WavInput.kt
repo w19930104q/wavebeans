@@ -113,7 +113,7 @@ class WavInput(
             "The stream should be resampled from ${content.sampleRate}Hz to ${sampleRate}Hz"
         }
         cnt = null
-        return ByteArrayLittleEndianDecoder(content.bitDepth)
+        return ByteArrayLittleEndianDecoder(content.bitDepth, unsigned8Bit = true)
                 .sequence(content.byteStream)
                 .map { samplesProcessed.increment(); it }
     }
@@ -204,13 +204,14 @@ class WavFileReader(
         /** sub Chunk 2 */
         /*val subChunk2ID =*/ readConstantInt("data", dis, DATA)
         val dataSize = readLittleEndianInt("dataSize", dis)
+        require(dataSize >= 0) { "WAV data size must be non-negative, but was $dataSize" }
 
         val bitDepthAsEnum = BitDepth.of(bitDepth)
         val sampleRateAsFloat = sampleRate.toFloat()
         val descriptor = WavLEAudioFileDescriptor(sampleRateAsFloat, bitDepthAsEnum, numberOfChannels, dataSize)
 
         if (descriptor.numberOfChannels == 1) {
-            return Pair(descriptor, source)
+            return Pair(descriptor, BoundedInputStream(source, dataSize))
         } else {
             throw UnsupportedOperationException("Mono wav-files are supported only.")
         }

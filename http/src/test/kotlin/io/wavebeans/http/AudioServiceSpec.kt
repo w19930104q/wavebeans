@@ -116,12 +116,12 @@ private fun <T : Any> assert8BitWavOutput(service: AudioService) {
             isNotEmpty() // header is there
             range(0, 4).isEqualTo("RIFF".toByteArray())
         }
-        take(256).prop("unsignedByte[]") { it.map(Byte::asUnsignedByte).toTypedArray() }
-                .isEqualTo(Array(256) { it and 0xFF })
-        take(256).prop("unsignedByte[]") { it.map(Byte::asUnsignedByte).toTypedArray() }
-                .isEqualTo(Array(256) { it and 0xFF })
-        take(256).prop("unsignedByte[]") { it.map(Byte::asUnsignedByte).toTypedArray() }
-                .isEqualTo(Array(256) { it and 0xFF })
+        take(256).prop("unsignedByte[]") { it.map { byte -> byte.toInt() and 0xFF }.toTypedArray() }
+                .isEqualTo(Array(256) { ((it and 0xFF) + 128) and 0xFF })
+        take(256).prop("unsignedByte[]") { it.map { byte -> byte.toInt() and 0xFF }.toTypedArray() }
+                .isEqualTo(Array(256) { ((it and 0xFF) + 128) and 0xFF })
+        take(256).prop("unsignedByte[]") { it.map { byte -> byte.toInt() and 0xFF }.toTypedArray() }
+                .isEqualTo(Array(256) { ((it and 0xFF) + 128) and 0xFF })
     }
 }
 
@@ -158,8 +158,8 @@ private fun <T : Any> assert8BitLimitedWavOutput(service: AudioService, expected
             isEqualTo(WavHeader(BitDepth.BIT_8, sampleRate, 1, Int.MAX_VALUE).header())
         }
         // though the data is all there
-        take(dataSize).prop("unsignedByte[]") { it.map(Byte::asUnsignedByte).toTypedArray() }
-                .isEqualTo(Array(dataSize) { it and 0xFF })
+        take(dataSize).prop("unsignedByte[]") { it.map { byte -> byte.toInt() and 0xFF }.toTypedArray() }
+                .isEqualTo(Array(dataSize) { ((it and 0xFF) + 128) and 0xFF })
         // and no more left
         tryTake(128).prop("count") { it.first }.isEqualTo(-1)
     }
